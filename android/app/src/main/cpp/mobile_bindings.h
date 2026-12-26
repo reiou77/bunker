@@ -7,6 +7,11 @@
 enum { MB_ENTER=36, MB_TAB, MB_SPACE, MB_SHIFT, MB_PAGEUP, MB_PAGEDOWN,
        MB_F1, MB_F6=MB_F1+5, MB_UP=MB_F1+12, MB_LEFT, MB_DOWN, MB_RIGHT, MB_KEYS };
 enum { MB_FORWARD=16, MB_WEST, MB_BACKWARD, MB_EAST, MB_WALK, MB_TOGGLE };
+// MB_VIEW is the controller's button that opens Bunker and MB_CLICK a DualShock
+// or DualSense touchpad pressed. A frame laid out by a mod's control program
+// (host/pad_layout.h) is marked MB_LAID; MB_LEFT_STICK and MB_RIGHT_STICK are
+// the sticks the program keeps for itself.
+enum { MB_VIEW=22, MB_CLICK=23, MB_LEFT_STICK=24, MB_RIGHT_STICK=25, MB_LAID=26 };
 #define MB_BIT(n) (1u<<(n))
 typedef struct {
     ControlBindings bindings;
@@ -56,9 +61,20 @@ static inline unsigned mb_sample(MobileBindings *m,int scope,unsigned held,uint6
     m->started=1; m->scope=scope; m->held=held; m->keys=keys;
     m->block_pad&=held; m->block_keys&=keys;
     held&=~m->block_pad;
-    unsigned out=0;
-    for(int i=1;i<CB_PAD_END;++i)
-        if (held & MB_BIT(cb_pad(&m->bindings,scope,i))) out|=MB_BIT(i);
+    // Where a mod's control program lays the controller out, its jobs take the
+    // place of the player's bindings.
+    unsigned jobs=held, sticks=0;
+    int laid=0;
+#if defined(BUNKER_REAL_TIME) && (defined(__ANDROID__) || defined(__APPLE__))
+    extern int rein_game_map(int,unsigned,unsigned *,unsigned *) __attribute__((weak));
+    if (rein_game_map) laid=rein_game_map(scope,held,&jobs,&sticks);
+#endif
+    if (!laid && (jobs & MB_BIT(MB_CLICK))) jobs|=MB_BIT(PAD_BTN_A);
+    unsigned out=jobs & MB_BIT(MB_VIEW);
+    if (laid) out|=(jobs & 0xfffeu) | MB_BIT(MB_LAID);
+    else for(int i=1;i<CB_PAD_END;++i)
+        if (jobs & MB_BIT(cb_pad(&m->bindings,scope,i))) out|=MB_BIT(i);
+    out|=sticks<<MB_LEFT_STICK;
     unsigned pad=out;
     m->key_buttons=0;
     if (scope==CB_FIELD || scope==CB_CAMERA || scope==CB_REALTIME) {
@@ -73,7 +89,7 @@ static inline unsigned mb_sample(MobileBindings *m,int scope,unsigned held,uint6
         if (rein_game_buttons) rein_game_buttons(0);
 #endif
         float values[CB_PAD_END]={0};
-        for (int i=1;i<CB_PAD_END;++i) if (held&MB_BIT(i)) values[i]=1;
+        for (int i=1;i<CB_PAD_END;++i) if (jobs&MB_BIT(i)) values[i]=1;
         if (lt>0 && !(m->block_pad&MB_BIT(PAD_BTN_LT))) values[PAD_BTN_LT]=lt;
         if (rt>0 && !(m->block_pad&MB_BIT(PAD_BTN_RT))) values[PAD_BTN_RT]=rt;
         cb_buttons(&m->bindings,scope,values);
@@ -116,7 +132,8 @@ static inline unsigned mb_sample(MobileBindings *m,int scope,unsigned held,uint6
 #if defined(BUNKER_REAL_TIME) && (defined(__ANDROID__) || defined(__APPLE__))
     extern void rein_game_buttons(unsigned) __attribute__((weak));
     if (rein_game_buttons) {
-        unsigned game=out;
+        // The program reads the physical buttons under its own layout.
+        unsigned game=laid ? held|(out&~pad) : out|(held&MB_BIT(MB_CLICK));
         if(mb_key(m,'q'))game|=MB_BIT(PAD_BTN_LB);
         if(mb_key(m,'f'))game|=MB_BIT(PAD_BTN_RB);
         if(mb_key(m,'e'))game|=MB_BIT(PAD_BTN_A);

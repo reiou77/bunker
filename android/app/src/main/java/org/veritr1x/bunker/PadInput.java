@@ -67,6 +67,8 @@ final class PadInput implements InputManager.InputDeviceListener, Choreographer.
         // A press goes to the game side when it owned that button as the press began, and stays there until let go.
         forwarded = game ? (forwarded & xinput(logical)) | (xinput(pressed) & owned) : 0;
         if (!game) { owned = 0; return; }
+        float lx = bit(logical, LEFT_STICK) ? 0 : this.lx, ly = bit(logical, LEFT_STICK) ? 0 : this.ly;
+        float rx = bit(logical, RIGHT_STICK) ? 0 : this.rx, ry = bit(logical, RIGHT_STICK) ? 0 : this.ry;
         boolean stick = (owned & OWN_STICK) != 0;
         int flags = (device >= 0 && focused && !overGamePage() ? 1 : 0) | (rx != 0 || ry != 0 ? 2 : 0) | (finger ? 4 : 0) |
             (contact[0] && !stick ? 8 : 0) | (walking ? 16 : 0) | (flying() ? 32 : 0);
@@ -263,6 +265,9 @@ final class PadInput implements InputManager.InputDeviceListener, Choreographer.
     private long keys, hostKeys;
     private int buttons, logical, axes;
     private static final int DOWN = 15, FORWARD = 16, WEST = 17, BACKWARD = 18, EAST = 19, WALK = 20, TOGGLE = 21;
+    // mobile_bindings.h: the button that opens Bunker, the sticks a mod's control program keeps for itself
+    // and whether that program laid this frame out.
+    private static final int VIEW = 22, LEFT_STICK = 24, RIGHT_STICK = 25, LAID = 26;
 
     // The compact keyboard positions in mobile_bindings.h, independent of the
     // Android key code range. Keep text input and system shortcuts with Android.
@@ -322,7 +327,10 @@ final class PadInput implements InputManager.InputDeviceListener, Choreographer.
         else releaseGamePad();
         int pressed = next & ~logical, released = logical & ~next;
         logical = next;
+        if (game && bit(pressed, VIEW)) { cancelTouches(); toggle.run(); return; }
         nativeSample(pressed);
+        // Under a mod's layout the free camera's two sticks are the jobs, not the buttons as pressed.
+        if (bit(next, LAID)) raw = next;
         if (play && (bit(pressed, TOGGLE) || (bit(raw, BTN_L3) && bit(raw, BTN_R3) && !bothSticks))) {
             bothSticks = bit(raw, BTN_L3) && bit(raw, BTN_R3);
             try { freeCamToggle(); } catch (UnsatisfiedLinkError unavailable) { }
@@ -402,12 +410,14 @@ final class PadInput implements InputManager.InputDeviceListener, Choreographer.
         if (controller(e)) {
             if (e.getDeviceId() != device && (!down || e.getRepeatCount() != 0)) return true;
             InputDevice d = e.getDevice();
-            if (launcherButton(key, d.getVendorId(), d.getName())) {
+            boolean launcher = launcherButton(key, d.getVendorId(), d.getName());
+            // In the game it is a button like the others, which a mod may give another job.
+            if (launcher && !game) {
                 selectDevice(e.getDeviceId());
                 if (down && e.getRepeatCount() == 0) { cancelTouches(); toggle.run(); }
                 return true;
             }
-            int index = menuButton(key, d.getVendorId(), d.getName()) ? BTN_MENU : padIndex(key);
+            int index = launcher ? VIEW : menuButton(key, d.getVendorId(), d.getName()) ? BTN_MENU : padIndex(key);
             if (index == 0 || (!game && index != BTN_A && index != BTN_B && index != BTN_DPAD_UP &&
                 index != DOWN && index != BTN_DPAD_LEFT && index != BTN_DPAD_RIGHT)) return false;
             selectDevice(e.getDeviceId());
@@ -579,6 +589,9 @@ final class PadInput implements InputManager.InputDeviceListener, Choreographer.
             return;
         }
         flyFast = false;
+        // A mod's control program can keep a stick to itself: Bunker then leaves it alone.
+        float lx = bit(logical, LEFT_STICK) ? 0 : this.lx, ly = bit(logical, LEFT_STICK) ? 0 : this.ly;
+        float rx = bit(logical, RIGHT_STICK) ? 0 : this.rx, ry = bit(logical, RIGHT_STICK) ? 0 : this.ry;
         if (game && (device >= 0 || (hasKeyboard && keyboardUsed)) && !glancing) { glancing = true; root.postDelayed(glance, 500); }
         if (!focused || finger || !bounds()) { lastFrame = 0; return; }
         float dt = lastFrame == 0 ? 1f/60 : Math.min(.05f, (time - lastFrame) * 1e-9f);

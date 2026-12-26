@@ -29,7 +29,7 @@ static CGPoint Directions(unsigned mask, int up, int left, int down, int right) 
     return CGPointMake(!!(mask & MB_BIT(right)) - !!(mask & MB_BIT(left)),
                        !!(mask & MB_BIT(down)) - !!(mask & MB_BIT(up)));
 }
-enum { Launcher = 22, DPadDown = 15 };
+enum { DPadDown = 15 };
 #include <math.h>
 
 UIWindow *LTPadWindow(void);
@@ -235,7 +235,9 @@ static NSString *gSettingsPath;
     pad_trigger(&_armed[0], p.leftTrigger.value);
     pad_trigger(&_armed[1], p.rightTrigger.value);
     CGPoint d = Axis(p.dpad, 0);
-    return (p.buttonA.isPressed || tap ? MB_BIT(PAD_BTN_A) : 0) |
+    return (p.buttonA.isPressed ? MB_BIT(PAD_BTN_A) : 0) |
+           (tap ? MB_BIT(MB_CLICK) : 0) |
+           (_launcherButton.isPressed ? MB_BIT(MB_VIEW) : 0) |
            (p.buttonB.isPressed ? MB_BIT(PAD_BTN_B) : 0) |
            (p.buttonX.isPressed ? MB_BIT(PAD_BTN_X) : 0) |
            (p.buttonY.isPressed ? MB_BIT(PAD_BTN_Y) : 0) |
@@ -275,13 +277,17 @@ static NSString *gSettingsPath;
         mb_game_pad(p && scope == CB_FIELD, move.x, -move.y, aim.x, -aim.y, p.leftTrigger.value, p.rightTrigger.value);
         if ([GCKeyboard.coalescedKeyboard.keyboardInput buttonForKeyCode:(GCKeyCode)41].isPressed)
             mask |= MB_BIT(PAD_BTN_B); // Escape
-        if ((raw & MB_BIT(PAD_BTN_L3)) && (raw & MB_BIT(PAD_BTN_R3))) mask |= MB_BIT(MB_TOGGLE);
-    } else mb_game_pad(0, 0, 0, 0, 0, 0, 0);
-    if (_launcherButton.isPressed) mask |= MB_BIT(Launcher);
+        // Under a mod's layout the free camera's two sticks are the jobs, not the buttons as pressed.
+        unsigned chord = mask & MB_BIT(MB_LAID) ? mask : raw;
+        if ((chord & MB_BIT(PAD_BTN_L3)) && (chord & MB_BIT(PAD_BTN_R3))) mask |= MB_BIT(MB_TOGGLE);
+    } else {
+        mb_game_pad(0, 0, 0, 0, 0, 0, 0);
+        if (mask & MB_BIT(MB_CLICK)) mask |= MB_BIT(PAD_BTN_A);
+    }
     if (reset) _mask = mask;
     unsigned pressed = mask & ~_mask, released = _mask & ~mask;
     _mask = mask;
-    if (pressed & MB_BIT(Launcher)) { [self cancel]; LTPadToggle(); return; }
+    if (pressed & MB_BIT(MB_VIEW)) { [self cancel]; LTPadToggle(); return; }
     if (pressed & MB_BIT(MB_TOGGLE)) { [self cancel]; free_cam_request_toggle(); return; }
     if (game && (pressed & MB_BIT(PAD_BTN_R3)) && external_follow_active()) {
         external_follow_recenter(); pressed &= ~MB_BIT(PAD_BTN_R3);
@@ -297,8 +303,9 @@ static NSString *gSettingsPath;
         unsigned began = NativeButtons(pressed);
         gNativeForwarded = game ? (gNativeForwarded & NativeButtons(mask)) | (began & gNativeOwned) : 0;
         GCExtendedGamepad *pad = _controller.extendedGamepad;
-        CGPoint move = (gNativeOwned & 0x10000) ? Axis(pad.leftThumbstick, MIN(.9, .24 * _settings.dead_zone)) : CGPointZero;
-        CGPoint aim = Axis(pad.rightThumbstick, MIN(.9, .265 * _settings.dead_zone));
+        CGPoint move = (gNativeOwned & 0x10000) && !(mask & MB_BIT(MB_LEFT_STICK))
+                           ? Axis(pad.leftThumbstick, MIN(.9, .24 * _settings.dead_zone)) : CGPointZero;
+        CGPoint aim = mask & MB_BIT(MB_RIGHT_STICK) ? CGPointZero : Axis(pad.rightThumbstick, MIN(.9, .265 * _settings.dead_zone));
         unsigned flags = (game && pad ? 1 : 0) | (aim.x || aim.y ? 2 : 0) | (_move && !(gNativeOwned & 0x10000) ? 8 : 0) |
                          (free_cam_active() ? 32 : 0);
         gNativeOwned = game ? reincomp_pad_native(gNativeForwarded, move.x, -move.y, _point.x / _size.width,
@@ -377,10 +384,12 @@ static NSString *gSettingsPath;
     UIView *root = window.rootViewController.view, *hit = [window hitTest:_point withEvent:nil];
     BOOL game = [root.layer isKindOfClass:CAMetalLayer.class] && !window.rootViewController.presentedViewController && !Ancestor(hit, WKWebView.class);
     BOOL battle = game && _state.screen == PAD_SCREEN_BATTLE;
-    CGPoint aim = Axis(p.rightThumbstick, MIN(.9, .265 * _settings.dead_zone));
+    // A mod's control program can keep a stick to itself: Bunker then leaves it alone.
+    BOOL ownLeft = !(_mask & MB_BIT(MB_LEFT_STICK)), ownRight = !(_mask & MB_BIT(MB_RIGHT_STICK));
+    CGPoint aim = ownRight ? Axis(p.rightThumbstick, MIN(.9, .265 * _settings.dead_zone)) : CGPointZero;
     if (game && external_follow_active()) {
-        if (!external_follow_pad(p.leftThumbstick.xAxis.value, p.leftThumbstick.yAxis.value,
-                                 p.rightThumbstick.xAxis.value, p.rightThumbstick.yAxis.value)) {
+        if (!external_follow_pad(ownLeft ? p.leftThumbstick.xAxis.value : 0, ownLeft ? p.leftThumbstick.yAxis.value : 0,
+                                 ownRight ? p.rightThumbstick.xAxis.value : 0, ownRight ? p.rightThumbstick.yAxis.value : 0)) {
             const float left[2] = {0,0}, right[2] = {(float)aim.x, (float)-aim.y};
             free_cam_pad(left, right, 0, 0, 0, (float)dt);
         }
@@ -437,7 +446,7 @@ static NSString *gSettingsPath;
         stick = CGPointZero;
     } else _padUp = _padRight = _padLeft = NO;
     if (game && (keys.x || keys.y)) stick = keys;
-    if (!stick.x && !stick.y && !(game && (gNativeOwned & 0x10000)))
+    if (!stick.x && !stick.y && ownLeft && !(game && (gNativeOwned & 0x10000)))
         stick = Axis(p.leftThumbstick, MIN(.9, .24 * _settings.dead_zone));
     if (_move && (!game || (!stick.x && !stick.y))) {
         [self touch:_move phase:game ? UITouchPhaseEnded : UITouchPhaseCancelled at:_move.point]; _move = nil;

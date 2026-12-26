@@ -3,10 +3,10 @@
 #import "../../launcher/LunarPad.m"
 
 static UIWindow *window;
-static int back, skip, taps;
+static int back, skip, taps, toggles;
 UIWindow *LTPadWindow(void) { return window; }
 void LTPadBack(void) { back++; }
-void LTPadToggle(void) {}
+void LTPadToggle(void) { toggles++; }
 // The free camera (free_cam.c) is not flown in this test: the controller acts on the game as before.
 static int freeCamToggles;
 void free_cam_request_toggle(void) { freeCamToggles++; }
@@ -98,6 +98,8 @@ static NSString *check(void) {
     // On an Xbox layout the Menu button is the game's; View opens the Bunker.
     [p.buttonMenu setValue:1]; frame(2.4); [p.buttonMenu setValue:0]; frame(2.45);
     CHECK(presses[PAD_BTN_MENU] == 1);
+    [p.buttonOptions setValue:1]; frame(2.46); frame(2.47); [p.buttonOptions setValue:0]; frame(2.48);
+    CHECK(toggles == 1);
     // In a battle the D-pad is buttons and puts no finger on the movement stick; the stick still moves.
     int began = game.began;
     gameState.screen = PAD_SCREEN_BATTLE;
