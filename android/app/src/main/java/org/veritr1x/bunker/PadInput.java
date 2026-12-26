@@ -417,6 +417,8 @@ final class PadInput implements InputManager.InputDeviceListener, Choreographer.
                 if (down && e.getRepeatCount() == 0) { cancelTouches(); toggle.run(); }
                 return true;
             }
+            // Held over from closing the pane, its repeats must not open it again.
+            if (launcher && down && e.getRepeatCount() != 0) return true;
             int index = launcher ? VIEW : menuButton(key, d.getVendorId(), d.getName()) ? BTN_MENU : padIndex(key);
             if (index == 0 || (!game && index != BTN_A && index != BTN_B && index != BTN_DPAD_UP &&
                 index != DOWN && index != BTN_DPAD_LEFT && index != BTN_DPAD_RIGHT)) return false;
